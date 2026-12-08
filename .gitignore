@@ -1,0 +1,11 @@
+# secrets: SQL login
+.env
+
+# uploaded reports and loan files (results of past runs)
+saved/
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
