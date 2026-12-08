@@ -274,13 +274,14 @@ def sql_rows(database, query, *params):
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def load_property_list():
-    """HPPropertyID -> (short name, fund, state, unit count, accounting code) from gold_layer.ops.property_list."""
+    """HPPropertyID -> (short name, fund, state, unit count, accounting codes) from gold_layer.ops.property_list.
+    Codes = (New_HPAccountingPropertyID, HPAccountingPropertyID); the old one can be a "Historical" twin."""
     rows = sql_rows("gold_layer", "SELECT HPPropertyID, Property_ShortName, Fund, State, Unit_Count, "
-                                  "COALESCE(NULLIF(New_HPAccountingPropertyID, ''), HPAccountingPropertyID) "
-                                  "FROM ops.property_list")  # New_ code wins: the old one can be a "Historical" entity
+                                  "New_HPAccountingPropertyID, HPAccountingPropertyID FROM ops.property_list")
     return None if rows is None else {
         str(r[0]).strip(): (r[1] or "", r[2] or "", r[3] or "", "" if r[4] is None else str(r[4]),
-                            (r[5] or "").strip().upper()) for r in rows}
+                            tuple(dict.fromkeys(c.strip().upper() for c in (r[5], r[6]) if c and c.strip())))
+        for r in rows}
 
 
 def name_key(name):
@@ -290,8 +291,8 @@ def name_key(name):
 @st.cache_data(ttl=3600, show_spinner=False)
 def load_noi(start, end):
     """Prophix T3 NOI x4, same rules as the team's NOI validation query.
-    Returns {"name": {name_key: hit}, "code": {lookup_code: hit}}, hit = (names, month_count, annualized_noi).
-    By code adds up every property name on that code (a property renamed mid-window)."""
+    Returns {"name": {name_key: raw}, "code": {lookup_code: raw}}, raw = (names, months, 3-month total);
+    turn raws into a result with noi_hit. By code adds up every property name on that code (renames)."""
     rows = sql_rows("prophix", """
         SELECT i.property_name, i.lookup_code, CAST(i.post_month AS DATE),
                SUM(CASE WHEN m.account_group = 'Income' THEN i.amount
@@ -310,8 +311,18 @@ def load_noi(start, end):
         for r in rows:
             g = groups.setdefault(key_of(r), [set(), set(), 0.0])
             g[0].add(r[0]); g[1].add(r[2]); g[2] += float(r[3] or 0)
-        out[kind] = {k: (" + ".join(sorted(n)), len(m), round(total * 4)) for k, (n, m, total) in groups.items() if k}
+        out[kind] = {k: (n, m, total) for k, (n, m, total) in groups.items() if k}
     return out
+
+
+def noi_hit(raws):
+    """Merge raw NOI groups (e.g. a property's current and Historical codes), rounding once at the end
+    like the team's query -> (names, month_count, annualized_noi), or None."""
+    raws = [r for r in raws if r]
+    if not raws:
+        return None
+    names, months = set().union(*(r[0] for r in raws)), set().union(*(r[1] for r in raws))
+    return " + ".join(sorted(names)), len(months), round(sum(r[2] for r in raws) * 4)
 
 
 def money(x):
@@ -359,7 +370,7 @@ def lookup_property(props, pid):
         return None
     agree = lambda i: parts[0][i] if all(p[i] == parts[0][i] for p in parts) else ""
     units = "" if any(p[3] == "" for p in parts) else str(sum(int(p[3]) for p in parts))
-    return "", agree(1), agree(2), units, ""
+    return "", agree(1), agree(2), units, ()
 
 
 def compare(pdf_tables, csv, props=None, noi=None):
@@ -407,12 +418,13 @@ def compare(pdf_tables, csv, props=None, noi=None):
                 # match on the accounting code (Loan CSV Project ID -> property_list -> income_statement.lookup_code);
                 # names only when property_list has no code, since one property can have several names
                 if pl_code:
-                    hit = noi["code"].get(pl_code)
-                    noi_src = f"Prophix income_statement lookup_code {pl_code} (via property_list)"
+                    # current + old code together: "Historical - X" rows count toward X (team's standard)
+                    hit = noi_hit([noi["code"].get(c) for c in pl_code])
+                    noi_src = f"Prophix income_statement lookup_code {' + '.join(pl_code)} (via property_list)"
                 else:
                     by_name = noi["name"]
-                    hit = (by_name.get(name_key(prop)) or by_name.get(name_key(pl_name))
-                           or by_name.get(name_key(NOI_NAME_ALIASES.get(prop, ""))))
+                    hit = noi_hit([by_name.get(name_key(prop)) or by_name.get(name_key(pl_name))
+                                   or by_name.get(name_key(NOI_NAME_ALIASES.get(prop, "")))])
                     noi_src = "Prophix income_statement property_name (no code in property_list)"
                 if hit and hit[1] == 3:
                     expected["NOI T 3 Annualized"] = money(hit[2])

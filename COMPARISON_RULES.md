@@ -25,19 +25,30 @@ The PDF is uploaded once and used by all tabs. The sections "Reading the PDF" th
 
 1.2 needs no extra file; it reads SQL directly. The SQL login (`SQL_SERVER`, `SQL_USERNAME`, `SQL_PASSWORD`) is read from a `.env` file next to `app.py`: copy `.env.example` to `.env` and fill in a **read-only** login (never commit `.env`). If there's no `.env` there, the app falls back to one in the folder above. The machine must be able to reach the SQL MI. You also need the Microsoft **ODBC Driver 18 for SQL Server** installed.
 
-**2. Start the app** in PowerShell. Replace `path\to` with wherever your copy lives.
-
-First time only, install the packages into a virtual environment:
+**2. Set up (first time only)** in PowerShell. You need Git, Python 3.10 or newer, and access to the GitHub repo. Replace `path\to` with the folder you want the app in.
 
 ```powershell
-python -m venv path\to\venv
-path\to\venv\Scripts\python.exe -m pip install -r path\to\report_compare\requirements.txt
+cd path\to
+git clone https://github.com/GRechdan4453/report-compare.git
+cd report-compare
+python -m venv venv
+venv\Scripts\python.exe -m pip install -r requirements.txt
+copy .env.example .env
 ```
 
-Then, every time:
+Then open `.env` and fill in your read-only SQL login.
+
+**Start the app** (every time), from the `report-compare` folder:
 
 ```powershell
-path\to\venv\Scripts\python.exe -m streamlit run path\to\report_compare\app.py
+venv\Scripts\python.exe -m streamlit run app.py
+```
+
+**Get the latest version** (when the app has been updated), from the `report-compare` folder:
+
+```powershell
+git pull
+venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 It opens at http://localhost:8501. If that port is busy, the terminal shows the one it picked. Stop it with Ctrl+C.
@@ -239,7 +250,7 @@ If the database can't be reached, the app shows a warning and skips the database
   - **Window:** the 3 full months before the report's "Data As of" month (as of 12/3/26 → 9/1/26 to 11/30/26).
   - **NOI** = Income − Expenses − unmapped accounts (except `9100-0045`), × 4, rounded to the dollar.
   - **Matching (by code, not name, since one property can have several names):** Loan CSV Project ID → `property_list.HPPropertyID` → accounting code → Prophix `income_statement.lookup_code`.
-    - The code is `property_list.New_HPAccountingPropertyID` when it's filled, otherwise `HPAccountingPropertyID`. The old code can point at a "Historical" entity: Columbia's PGCO is "Historical - Columbia" ($356), and the current NOI is under COLSCAA. Beaufort is the same (PGBF vs BEASCAA).
+    - **Both codes count:** `property_list.New_HPAccountingPropertyID` (current) **and** `HPAccountingPropertyID` (old). Their Prophix rows are added together and rounded once at the end. This is the team's standard (a coworker's query merges "Historical - X" into X). Columbia = COLSCAA "Columbia" + PGCO "Historical - Columbia" = $3,109,465, which matches the report. Beaufort = BEASCAA + PGBF (Historical is $0). It works for any future property that gets a Historical twin, with no hard-coded names.
     - All Prophix names on a code are added together, which covers renames (e.g. PGLV Winder Loganville = Winder Creekside + Winder Midland). Some codes have a different Prophix name: PGGT = Gardenview (Georgetown), PGCH = Abercorn (Preston), PVNA = North Athens Townhomes, PGIVC = Island View Cottages, PGEC = Cleveland, PGCP = Columbus.
     - **Only when `property_list` has no code:** match by name (the PDF name, the `property_list` short name, then `NOI_NAME_ALIASES` in app.py, currently Valleyview → Gypsum).
     - Not used: `hpwh.dev.box_score_availability.lookup_code` (via EntrataPropertyID). It still has the old Historical codes for Columbia and Beaufort, and has no code for properties without an Entrata ID (Gainesville, Durham, Interbay, …). User's call, 2026-12-08: keep `property_list`.
@@ -325,3 +336,5 @@ A red cell shows `PDF value → should be X (reason)`.
 | 2026-12-08 | Added a "How to use it" section (files, running, uploading, reading results, fixing the PDF) |
 | 2026-12-08 | "Download all results (Excel)" at the top: one workbook with Summary, All mismatches (with Tab column), and every tab's lists and colored tables |
 | 2026-12-08 | Ready for a repo: `.gitignore` (leaves out `.env`, `saved/`, caches), `.env.example`; `.env` next to app.py is read first |
+| 2026-12-08 | Setup now clones the GitHub repo (venv inside the clone, copy .env.example) and shows how to pull updates |
+| 2026-12-08 | NOI: a property's current and old (Historical) codes are added together, rounded once (team's standard). Columbia now matches ($3,109,465) |
